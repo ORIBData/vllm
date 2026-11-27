@@ -288,6 +288,32 @@ Observed on that server on 2026-11-27:
 With the final warm-up off, early requests wait for kernels to compile. A request
 using a new feature, such as `logprobs` or penalties, can be slow the first time.
 
+### Connect Open WebUI
+
+In Open WebUI, add an OpenAI connection under **Admin Panel → Settings →
+Connections**:
+
+| Field | Value |
+| --- | --- |
+| URL | `https://<your-domain>/v1` |
+| Key | The deployment's `API_KEY` |
+
+Automatic tool choice is enabled with the parser in `TOOL_CALL_PARSER`. Change
+it when changing model family; see
+[tool calling](docs/features/tool_calling.md). Small models may not produce tool
+calls reliably.
+
+Keep requests small on a CPU server:
+
+- Tool definitions, chat history and the reply share `MAX_MODEL_LEN` (2048
+  tokens). Longer requests are rejected, so turn off tools you do not need and
+  start new chats often.
+- Open WebUI makes extra model calls for titles, tags, follow-up suggestions and
+  autocomplete. Turn them off under **Admin Panel → Settings → Interface**.
+
+When a request is rejected, the client sees a general message. The reason is in
+the container log, on the `upstream 400` line.
+
 ### Compile caches
 
 The `triton-cache` and `compile-cache` volumes keep compiled code across

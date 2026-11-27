@@ -10,6 +10,10 @@ services:
     command:
       - "--kernel-config"
       - '{"enable_jit_warmup": ${ENABLE_JIT_WARMUP:-true}}'
+      # Clients such as Open WebUI send tools with tool_choice "auto"
+      - "--enable-auto-tool-choice"
+      - "--tool-call-parser"
+      - "${TOOL_CALL_PARSER:-hermes}"
     environment:
       API_KEY: ${API_KEY:?set API_KEY}
       MODEL_NAME: ${MODEL_NAME:?set MODEL_NAME}
