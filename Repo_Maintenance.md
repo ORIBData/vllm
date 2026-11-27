@@ -255,6 +255,20 @@ responses, and set `VLLM_CPU_NUM_OF_RESERVED_CPU` in the Dokploy environment to
 suit the core layout shown by `lscpu`. vLLM computes on one thread per physical
 core, so with two threads per core and three or fewer physical cores, use `1`.
 
+### CPUs without AVX-512
+
+Check with `lscpu | grep -oE 'avx2|avx512f|avx512_bf16' | sort -u`. With `avx2`
+only, such as AMD EPYC 7002 (Zen 2), `bfloat16` cannot use the optimised
+`oneDNN` multiplication. The log shows `Failed to create oneDNN linear,
+fallback to torch linear`, and warm-up and replies are slow.
+
+- To keep a `bfloat16` model, allow more start-up time with
+  `VLLM_ENGINE_READY_TIMEOUT_S`. When it expires, the container restarts and
+  loading begins again.
+- Or try `DTYPE=float32` with a smaller model. It uses twice the memory per
+  parameter: `Qwen/Qwen2.5-Coder-1.5B-Instruct` needs about as much as the 3B
+  model in `bfloat16`. The 3B model in `float32` does not fit in 16 GB.
+
 ### What is in the image
 
 `make release` publishes one image, run as one container:
