@@ -1,0 +1,49 @@
+# Dokploy Compose deployment for an 8 vCPU / 16 GB x86_64 VPS.
+# Dokploy's own Traefik owns ports 80/443 and TLS, so none is defined here.
+
+services:
+  vllm-staging:
+    image: ${VLLM_IMAGE:?set VLLM_IMAGE}
+    restart: unless-stopped
+    environment:
+      API_KEY: ${API_KEY:?set API_KEY}
+      MODEL_NAME: ${MODEL_NAME:?set MODEL_NAME}
+      MAX_MODEL_LEN: ${MAX_MODEL_LEN:-2048}
+      MAX_NUM_SEQS: ${MAX_NUM_SEQS:-4}
+      VLLM_CPU_KVCACHE_SPACE: ${VLLM_CPU_KVCACHE_SPACE:-2}
+      VLLM_CPU_NUM_OF_RESERVED_CPU: ${VLLM_CPU_NUM_OF_RESERVED_CPU:-2}
+      SEMANTIC_CACHE_ENABLED: ${SEMANTIC_CACHE_ENABLED:-false}
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.95}
+    volumes:
+      - vllm-cache:/root/.cache/huggingface
+      - proxy-data:/app/data
+    expose:
+      - "8080"
+    mem_limit: 13g
+    shm_size: 1g
+    cap_add:
+      - SYS_NICE
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks:
+      - dokploy-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      # Defense in depth: only requests that already carry the key are routed.
+      - "traefik.http.routers.vllm-staging.rule=Host(`${DOMAIN:?set DOMAIN}`) && (Header(`Authorization`, `Bearer ${API_KEY}`) || Header(`X-API-Key`, `${API_KEY}`))"
+      - "traefik.http.routers.vllm-staging.entrypoints=websecure"
+      - "traefik.http.routers.vllm-staging.tls.certresolver=letsencrypt"
+      - "traefik.http.services.vllm-staging.loadbalancer.server.port=8080"
+
+volumes:
+  vllm-cache:
+  proxy-data:
+
+networks:
+  dokploy-network:
+    external: true

@@ -505,3 +505,33 @@ COPY examples examples
 COPY tools/recipes tools/recipes
 
 ENTRYPOINT ["vllm", "serve"]
+
+######################### CUSTOM: SERVING + CACHE/AUDIT PROXY #########################
+# Local addition (see proxy/). Kept at the end of the file to limit merge
+# conflicts. Build with `make build`.
+FROM vllm-openai AS vllm-proxy
+
+ARG EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
+
+# A separate environment: the proxy pins conflict with vLLM's dependencies.
+COPY proxy/requirements.txt /opt/proxy/requirements.txt
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv venv --python 3.12 /opt/proxy-venv \
+    && VIRTUAL_ENV=/opt/proxy-venv uv pip install \
+        -r /opt/proxy/requirements.txt --torch-backend cpu
+
+# Bake the embedding model into the image, outside the mounted model cache.
+ENV EMBEDDING_MODEL=${EMBEDDING_MODEL}
+RUN HF_HOME=/opt/proxy-models LD_PRELOAD= /opt/proxy-venv/bin/python -c \
+    "import os; from sentence_transformers import SentenceTransformer as S; S(os.environ['EMBEDDING_MODEL'], device='cpu')"
+
+COPY proxy/main.py /opt/proxy/main.py
+COPY --chmod=755 proxy/entrypoint.sh /opt/proxy/entrypoint.sh
+
+LABEL org.opencontainers.image.title="vLLM CPU with cache and audit proxy"
+LABEL org.opencontainers.image.source="https://github.com/ORIBData/vllm"
+
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=10s --start-period=900s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+ENTRYPOINT ["/opt/proxy/entrypoint.sh"]

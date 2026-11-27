@@ -12,15 +12,21 @@ project; changes are pushed only to the fork.
 
 Updates flow one way from the original project:
 
-`vllm-project/vllm` → local clone → `ORIBData/vllm`
+1. `upstream/main` → local `main` (fast-forward), then pushed to `origin/main`.
+2. `main` → `lionel.dev` (selected commits, by cherry-pick).
+3. `lionel.dev` → other local branches (merge).
+
+Every change to `lionel.dev` from upstream is recorded in
+[Local_Changelog.md](Local_Changelog.md).
 
 ## Branches
 
 | Branch | Purpose | Updated by |
 |---|---|---|
-| `lionel.dev` | Customizations on top of a release (initially `v0.34.0`) | Own commits, release merges, cherry-picks |
-| `main` | Untouched copy of upstream `main` | Fast-forward only |
-| `sync/<tag>` | Temporary branch for testing an upgrade | Merged into `lionel.dev`, then deleted |
+| `main` (default) | Untouched copy of upstream `main`; source of individual updates | Fast-forward only |
+| `lionel.dev` | Local build: a release base (initially `v0.34.0`) plus customizations | Own commits, cherry-picks from `main`, release merges |
+| Other local branches | Work in progress, created from `lionel.dev` | Own commits, merges from `lionel.dev`, cherry-picks from `main` |
+| `sync/<name>` | Temporary branch for testing an update | Fast-forwarded into `lionel.dev`, then deleted |
 
 ## Rules
 
@@ -28,8 +34,9 @@ Updates flow one way from the original project:
    fork. The push block does not prevent pull requests, and GitHub may offer the
    original project as the default target.
 2. Never commit custom work to `main`.
-3. Never merge `main` or `upstream/main` into `lionel.dev`. It brings in
-   unreleased changes.
+3. Take updates from `main` by cherry-picking selected commits. Do not run
+   `git merge main` or `git pull . main` on `lionel.dev` or branches created
+   from it: either brings in every unreleased change.
 4. Merge into `lionel.dev`; do not rebase or force-push it.
 5. The fork is public. Never commit secrets, credentials, private hostnames or
    private deployment configuration.
@@ -72,12 +79,147 @@ git push          # goes to the fork
 ```
 
 `git pull` on `lionel.dev` does not fetch fixes from the original project. Use
-one of the update procedures below.
+the update procedures below.
+
+## Step 1: Update `main` from upstream
+
+```bash
+git switch main
+git pull --ff-only upstream main
+git push origin main
+git switch lionel.dev
+```
+
+If the fast-forward fails, `main` has commits that upstream does not. Inspect
+them with `git log upstream/main..main` before changing anything.
+
+## Step 2: Cherry-pick updates from `main`
+
+1. List commits on `main` that `lionel.dev` does not have, newest first. The
+   full list is long, so filter by the paths you care about.
+
+    ```bash
+    git log --cherry-pick --right-only --no-merges --oneline \
+      lionel.dev...main -- vllm/v1/engine
+    ```
+
+    A commit picked with conflict changes can stay in this list. Check the
+    change log too.
+
+2. Pick on a temporary branch, oldest commit first.
+
+    ```bash
+    git switch -c sync/<name> lionel.dev
+    git cherry-pick -x <older-sha> <newer-sha>    # -x records the source
+    ```
+
+3. On a conflict, resolve each file, `git add` it, check for leftover markers,
+   then continue. To cancel the whole run, use `git cherry-pick --abort`.
+
+    ```bash
+    git grep -nE '^(<<<<<<<|>>>>>>>) '    # must print nothing
+    git cherry-pick --continue
+    ```
+
+    Conflicts are common on a release base, often because a commit depends on
+    earlier ones. If the resolution is not clear, abort and either pick the
+    earlier commits first or wait for the next release.
+
+4. Build and test (see [Build and test](#build-and-test)).
+
+5. Add a [change log](Local_Changelog.md) entry, commit it, then promote.
+
+    ```bash
+    git add Local_Changelog.md
+    git commit -m "Log update: <summary>"
+    git switch lionel.dev
+    git merge --ff-only sync/<name>
+    git push
+    git branch -d sync/<name>
+    ```
+
+### Update other local branches
+
+Pick a fix into `lionel.dev` once, then merge it into other branches. This avoids
+duplicate copies of the same commit.
+
+```bash
+git switch <branch>
+git merge lionel.dev
+```
+
+To try a fix on one branch only, run `git cherry-pick -x <sha>` there.
+
+## Mark a local version
+
+After a tested update, tag it so it can be rebuilt or rolled back to. Name tags
+`local/<base-release>-<number>`. Do not start them with `v`: the build derives
+the vLLM version from tags matching `v[0-9]*`.
+
+```bash
+git switch lionel.dev
+git tag -a local/v0.34.0-1 -m "<summary>"
+git push origin local/v0.34.0-1
+```
+
+Never move or reuse a pushed tag. Increase the number for each new version and
+restart at 1 when the base release changes.
+
+`make release` creates and pushes this tag for you, so use the commands above
+only for a version without an image.
+
+## Release an image
+
+`make release` checks the source, logs in, builds, smoke-tests and pushes the
+image, then pushes the Git tag. `VERSION=v0.34.0-1` produces image tag
+`v0.34.0-1` and Git tag `local/v0.34.0-1`. Run it on an x86_64 machine with
+Docker.
+
+1. Create a token with the narrowest access that can push:
+
+    | Registry | Token | Push access | Pull access for Dokploy |
+    |---|---|---|---|
+    | GitHub (`ghcr.io`) | Personal access token (classic) | `write:packages` | `read:packages` |
+    | Docker Hub (`docker.io`) | Access token | Read & Write | Read-only |
+
+    Use separate tokens for pushing and for Dokploy.
+
+2. Add the change log entry and commit. The release needs a clean tree.
+
+3. Export the credentials. `read -rs` keeps the token off the screen and out of
+   shell history. Never put it in a tracked file or on the `make` command line.
+
+    ```bash
+    export REGISTRY_USER=<registry-username>
+    read -rs REGISTRY_TOKEN && export REGISTRY_TOKEN    # paste, press Enter
+    ```
+
+4. Release, then clear the token.
+
+    ```bash
+    make release VERSION=v0.34.0-1
+    unset REGISTRY_TOKEN
+    ```
+
+    For another registry, add `REGISTRY` and `REPOSITORY`:
+
+    ```bash
+    make release VERSION=v0.34.0-1 \
+      REGISTRY=docker.io REPOSITORY=<user>/vllm-cpu-proxy
+    ```
+
+5. Set `VLLM_IMAGE` in Dokploy to the value printed, and redeploy. To roll back,
+   set it to the previous version.
+
+The script logs out of the registry when it finishes, which also removes any
+earlier stored login for that registry.
 
 ## Upgrade to a new release
 
-This is the normal way to receive upstream fixes. The examples use `v0.35.0`;
-substitute the real tag. Use final releases, not `rc` tags.
+This moves `lionel.dev` to a newer release base. Release tags come from
+`upstream`, not from `main`, because release branches carry commits that `main`
+does not have. The examples use `v0.35.0`; substitute the real tag. Use final
+releases, not `rc` tags.
 
 1. Start clean and fetch. Commit or stash any open work first.
 
@@ -114,7 +256,8 @@ substitute the real tag. Use final releases, not `rc` tags.
     git branch -d sync/v0.35.0
     ```
 
-7. Add a line to the [upgrade log](#upgrade-log).
+7. Add a [change log](Local_Changelog.md) entry, noting which earlier
+   cherry-picks the release now includes, then commit and push it.
 
 ## Resolve merge conflicts
 
@@ -134,8 +277,9 @@ drops anything from the old release that is not in the new one.
 
 ```bash
 git read-tree -u --reset v0.35.0    # the new tag
-git restore --source=HEAD --staged --worktree -- Repo_Maintenance.md
-# list every file you added on the line above
+git restore --source=HEAD --staged --worktree -- \
+  Repo_Maintenance.md Local_Changelog.md
+# list every file you added in the command above
 git diff --name-status v0.35.0      # must show only your files
 git merge --continue
 ```
@@ -156,36 +300,6 @@ Never run `git add .` or `git add` on all conflicted files without resolving
 them. Git then commits the conflict markers without complaint. A bulk
 `git checkout --theirs` is also unsafe: if one file was deleted on one side, the
 whole command fails and resolves nothing.
-
-## Apply one urgent fix
-
-For a fix needed before the next release:
-
-```bash
-git fetch upstream
-git switch lionel.dev
-git cherry-pick -x <commit-sha>    # -x records the original commit
-# test, then
-git push
-```
-
-If it conflicts, resolve and run `git cherry-pick --continue`, or cancel with
-`git cherry-pick --abort`. A fix may depend on other unreleased commits, so test
-it carefully. Record it in the upgrade log and check at the next upgrade that the
-release includes it.
-
-## Keep `main` current (optional)
-
-```bash
-git fetch upstream
-git switch main
-git merge --ff-only upstream/main
-git push origin main
-git switch lionel.dev
-```
-
-If the fast-forward fails, `main` has commits that upstream does not. Inspect
-them with `git log upstream/main..main` before changing anything.
 
 ## Roll back
 
@@ -219,9 +333,3 @@ automatically.
 
 Staging and production build, test, deployment and promotion steps: **not yet
 defined.**
-
-## Upgrade log
-
-| Date | Release or commit | Notes |
-|---|---|---|
-| 2026-11-27 | `v0.34.0` | `lionel.dev` established |

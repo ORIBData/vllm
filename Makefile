@@ -1,0 +1,52 @@
+# Builds the CPU serving image deployed by Dokploy.VPS.compose.yaml.
+# Build on an x86_64 machine with ample RAM and disk, not on the 16 GB VPS.
+
+# Registry of choice, for example docker.io with REPOSITORY=<user>/<name>.
+REGISTRY   ?= ghcr.io
+REPOSITORY ?= oribdata/vllm-cpu-proxy
+IMAGE      ?= $(REGISTRY)/$(REPOSITORY)
+# Credentials are read from the environment only; never write them here.
+export REGISTRY IMAGE VERSION
+
+TAG     ?= $(shell git describe --always --dirty --abbrev=10 --exclude '*')
+PLATFORM ?= linux/amd64
+MAX_JOBS ?= 8
+COMPOSE  := Dokploy.VPS.compose.yaml
+
+# Build every x86 instruction set variant instead of detecting the build host.
+ifeq ($(PLATFORM),linux/amd64)
+X86_ARGS := --build-arg VLLM_CPU_X86=1
+endif
+
+.PHONY: help build smoke push release config check-clean
+
+help:
+	@echo "make release VERSION=v0.34.0-1   build, check, push and tag a version"
+	@echo "             (needs REGISTRY_USER and REGISTRY_TOKEN exported)"
+	@echo "make build   build $(IMAGE):$(TAG) for $(PLATFORM)"
+	@echo "make smoke   check that vLLM and the proxy import in the built image"
+	@echo "make push    push the image (needs a clean tree and docker login)"
+	@echo "make config  validate the Compose file using .env.example"
+
+build:
+	docker buildx build --file docker/Dockerfile.cpu --target vllm-proxy \
+		--platform $(PLATFORM) --build-arg max_jobs=$(MAX_JOBS) $(X86_ARGS) \
+		--label org.opencontainers.image.version=$(TAG) \
+		--label org.opencontainers.image.revision=$$(git rev-parse HEAD) \
+		--tag $(IMAGE):$(TAG) --load .
+
+smoke:
+	docker run --rm --platform $(PLATFORM) --entrypoint bash $(IMAGE):$(TAG) -ec \
+		'vllm --version; cd /opt/proxy; LD_PRELOAD= /opt/proxy-venv/bin/python -c "import main, chromadb, sentence_transformers"'
+
+check-clean:
+	@test -z "$$(git status --porcelain)" || { echo "Commit your changes before pushing an image."; exit 1; }
+
+push: check-clean
+	docker push $(IMAGE):$(TAG)
+
+release:
+	@MAKE="$(MAKE)" bash proxy/release.sh
+
+config:
+	docker compose --env-file .env.example -f $(COMPOSE) config --quiet
