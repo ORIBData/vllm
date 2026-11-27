@@ -361,6 +361,105 @@ Then restart the container and repeat checks 3 and 4 to confirm that data
 persists. Under realistic load, watch `docker stats`, `free -h` and
 `dmesg | grep -i 'out of memory'`. Aim to keep the container below about 12 GiB.
 
+### Back up the proxy data
+
+The `proxy-data` volume holds the audit log and the response cache. Nothing else
+backs it up, and `docker compose down -v` or deleting the volume erases it.
+Backups contain prompts and replies, so protect them like the live data.
+
+The backup stops the service while it copies the volume, so that both databases
+are consistent. The service is then unavailable until the model has loaded again,
+which can take several minutes. Run it at a quiet time.
+
+On the VPS, as root, save this as `/usr/local/bin/backup-proxy-data.sh` and run
+`chmod 700` on it:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+dir="${BACKUP_DIR:-/var/backups/vllm}"
+mkdir -p "$dir"
+
+cid="$(docker ps -aq --filter label=com.docker.compose.service=vllm-staging)"
+[[ "$cid" =~ ^[0-9a-f]+$ ]] || { echo "expected one vllm-staging container" >&2; exit 1; }
+volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' "$cid")"
+image="$(docker inspect --format '{{.Config.Image}}' "$cid")"
+running="$(docker inspect --format '{{.State.Running}}' "$cid")"
+file="proxy-data-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+restart() { if [ "$running" = true ]; then docker start "$cid" >/dev/null; fi; }
+
+# Restart the service even if the copy fails.
+trap restart EXIT
+docker stop "$cid" >/dev/null
+docker run --rm --network none --entrypoint bash \
+    -v "$volume:/data:ro" -v "$dir:/backup" "$image" \
+    -ec "umask 077; tar -C /data -czf '/backup/$file.partial' ."
+trap - EXIT
+restart
+
+# Check the copy: unpack it and verify the audit chain.
+docker run --rm --network none --entrypoint bash -v "$dir:/backup:ro" "$image" -ec "
+    mkdir /tmp/check
+    tar -xzf '/backup/$file.partial' -C /tmp/check
+    test -s /tmp/check/audit.db
+    cd /opt/proxy
+    LD_PRELOAD= PROXY_DATA_DIR=/tmp/check /opt/proxy-venv/bin/python main.py verify-audit"
+mv "$dir/$file.partial" "$dir/$file"
+echo "backup: $dir/$file"
+```
+
+Run it once by hand. It prints the number of audit records, the latest chain
+hash and the file name. A file still ending in `.partial` failed the check; do
+not rely on it.
+
+```bash
+sudo /usr/local/bin/backup-proxy-data.sh
+```
+
+Then schedule it nightly with `sudo crontab -e`:
+
+```text
+15 2 * * * /usr/local/bin/backup-proxy-data.sh >> /var/log/vllm-backup.log 2>&1
+```
+
+A backup on the same server does not survive losing that server. Copy each one
+elsewhere and keep the printed hash with it, for example from your machine:
+
+```bash
+scp root@<vps>:/var/backups/vllm/<file> .
+```
+
+Backups are not removed automatically. Check disk space, and delete old files
+only after they are copied off the server.
+
+### Restore the proxy data
+
+Restoring **replaces** everything in the volume, and audit records written after
+the backup are lost from the live log. Run the backup script first and keep that
+file.
+
+```bash
+sudo -i
+file=/var/backups/vllm/<file>
+cid="$(docker ps -aq --filter label=com.docker.compose.service=vllm-staging)"
+volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' "$cid")"
+image="$(docker inspect --format '{{.Config.Image}}' "$cid")"
+
+docker stop "$cid"
+# The archive is read in full before anything is deleted.
+docker run --rm --network none --entrypoint bash \
+    -v "$volume:/data" -v "$file:/backup.tar.gz:ro" "$image" -ec '
+    tar -tzf /backup.tar.gz >/dev/null
+    find /data -mindepth 1 -delete
+    tar -xzf /backup.tar.gz -C /data'
+docker start "$cid"
+```
+
+Then run the `verify-audit` command under
+[Validate a deployment](#validate-a-deployment) and compare the record count and
+hash with those printed for that backup.
+
 ### Embedding model settings
 
 The model and revision are pinned in `docker/Dockerfile.cpu` and
