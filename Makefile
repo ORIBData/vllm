@@ -6,7 +6,7 @@ REGISTRY   ?= ghcr.io
 REPOSITORY ?= oribdata/vllm-cpu-proxy
 IMAGE      ?= $(REGISTRY)/$(REPOSITORY)
 # Credentials are read from the environment only; never write them here.
-export REGISTRY IMAGE VERSION
+export REGISTRY REPOSITORY IMAGE VERSION
 
 TAG     ?= $(shell git describe --always --dirty --abbrev=10 --exclude '*')
 PLATFORM ?= linux/amd64
@@ -21,8 +21,7 @@ endif
 .PHONY: help build smoke push release config check-clean
 
 help:
-	@echo "make release VERSION=v0.34.0-1   build, check, push and tag a version"
-	@echo "             (needs REGISTRY_USER and REGISTRY_TOKEN exported)"
+	@echo "make release build, check, push and tag a version (asks for details)"
 	@echo "make build   build $(IMAGE):$(TAG) for $(PLATFORM)"
 	@echo "make smoke   check vLLM, the proxy and the embedding model in the image"
 	@echo "make push    push the image (needs a clean tree and docker login)"

@@ -1,12 +1,36 @@
 #!/usr/bin/env bash
 # Builds, checks and pushes a versioned image, then records the Git tag.
-# Run through `make release VERSION=v0.34.0-1`.
+# Run through `make release`. On a terminal it asks for anything missing;
+# otherwise VERSION, REGISTRY_USER and REGISTRY_TOKEN must be set.
 set -euo pipefail
 
 die() { echo "release: $*" >&2; exit 1; }
 
-: "${REGISTRY:?}" "${IMAGE:?}"
+# ask VARIABLE LABEL: reads a value, keeping the current one on empty input.
+ask() {
+    local reply current="${!1:-}"
+    read -r -p "$2${current:+ [$current]}: " reply || die "cancelled"
+    printf -v "$1" '%s' "${reply:-$current}"
+}
+
+interactive=
+[ -t 0 ] && interactive=1
+
+: "${REGISTRY:?}" "${REPOSITORY:?}" "${IMAGE:?}"
 VERSION="${VERSION:-}"
+if [ -n "$interactive" ]; then
+    # An explicit IMAGE already names the registry and repository.
+    if [ "$IMAGE" = "$REGISTRY/$REPOSITORY" ]; then
+        ask REGISTRY "Container registry"
+        ask REPOSITORY "Image repository"
+        IMAGE="$REGISTRY/$REPOSITORY"
+    fi
+    [ -n "$VERSION" ] || ask VERSION "Version (for example v0.34.0-1)"
+fi
+[[ "$REGISTRY" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
+    die "the registry must be a host name such as ghcr.io, without https:// or a path"
+[[ "$REPOSITORY" =~ ^[a-z0-9]+([._/-]+[a-z0-9]+)*$ ]] ||
+    die "the repository must be lowercase, such as <user>/<name>"
 GIT_TAG="local/$VERSION"
 REMOTE="${GIT_REMOTE:-origin}"
 
@@ -28,9 +52,26 @@ if [ -n "$remote_refs" ]; then
     die "$GIT_TAG is already on $REMOTE; use the next number"
 fi
 
+docker info >/dev/null 2>&1 || die "Docker is not running"
+
+if [ -n "$interactive" ]; then
+    [ -n "${REGISTRY_USER:-}" ] || ask REGISTRY_USER "Username for $REGISTRY"
+    if [ -z "${REGISTRY_TOKEN:-}" ]; then
+        read -r -s -p "Access token (input hidden): " REGISTRY_TOKEN ||
+            die "cancelled"
+        echo
+    fi
+fi
 [ -n "${REGISTRY_USER:-}" ] || die "export REGISTRY_USER"
 [ -n "${REGISTRY_TOKEN:-}" ] || die "export REGISTRY_TOKEN (see Repo_Maintenance.md)"
-docker info >/dev/null 2>&1 || die "Docker is not running"
+
+if [ -n "$interactive" ]; then
+    printf '\nImage:    %s\nGit tag:  %s on %s\nCommit:   %s\nUser:     %s\n' \
+        "$IMAGE:$VERSION" "$GIT_TAG" "$REMOTE" "$head" "$REGISTRY_USER"
+    answer=
+    ask answer "Build and push? (y/N)"
+    [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]] || die "cancelled; nothing was pushed"
+fi
 
 # printf is a shell builtin, so the token never appears in the process list.
 printf '%s' "$REGISTRY_TOKEN" |

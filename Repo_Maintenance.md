@@ -186,27 +186,35 @@ Docker.
 
 2. Add the change log entry and commit. The release needs a clean tree.
 
-3. Export the credentials. `read -rs` keeps the token off the screen and out of
-   shell history. Never put it in a tracked file or on the `make` command line.
+3. Run the release and answer the prompts:
+
+    ```bash
+    make release
+    ```
+
+    | Prompt | Answer |
+    |---|---|
+    | Container registry | Enter keeps `ghcr.io`; or, for example, `docker.io` |
+    | Image repository | Enter keeps `oribdata/vllm-cpu-proxy`; lowercase |
+    | Version | For example `v0.34.0-1` |
+    | Username | Your registry user name |
+    | Access token | Paste it; nothing is shown |
+    | Build and push? | `y` to continue; anything else cancels |
+
+4. To run without a terminal, for example in CI, provide every value as a
+   variable. No questions are asked. `REGISTRY` and `REPOSITORY` default to
+   the values above.
 
     ```bash
     export REGISTRY_USER=<registry-username>
-    read -rs REGISTRY_TOKEN && export REGISTRY_TOKEN    # paste, press Enter
-    ```
-
-4. Release, then clear the token.
-
-    ```bash
-    make release VERSION=v0.34.0-1
-    unset REGISTRY_TOKEN
-    ```
-
-    For another registry, add `REGISTRY` and `REPOSITORY`:
-
-    ```bash
+    export REGISTRY_TOKEN      # set by the CI secret store
     make release VERSION=v0.34.0-1 \
       REGISTRY=docker.io REPOSITORY=<user>/vllm-cpu-proxy
     ```
+
+    On a terminal, values for the version and credentials that are already set
+    are not asked again. Never put the token in a tracked file or on the `make`
+    command line.
 
 5. Set `VLLM_IMAGE` in Dokploy to the value printed, and redeploy. To roll back,
    set it to the previous version.
