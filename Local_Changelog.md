@@ -62,7 +62,8 @@ procedures are in [Repo_Maintenance.md](Repo_Maintenance.md).
 - Conflicts: none
 - Local customizations:
     - New: `proxy/`, `Makefile`, `Dokploy.VPS.compose.yaml`, `.env.example`; `make release` (`proxy/release.sh`),
-    which asks for registry details when run on a terminal
+    which asks for registry details when run on a terminal; image tags are
+    `vllm_embedding_<version>` by default (`TAG_PREFIX`)
     - Modified upstream file: `docker/Dockerfile.cpu` (stage `vllm-proxy`
     appended, now the default build target)
     - Embedding model: `nomic-ai/nomic-embed-text-v1.5`, replacing

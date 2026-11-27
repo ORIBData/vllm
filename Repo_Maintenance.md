@@ -172,7 +172,7 @@ only for a version without an image.
 
 `make release` checks the source, logs in, builds, smoke-tests and pushes the
 image, then pushes the Git tag. `VERSION=v0.34.0-1` produces image tag
-`v0.34.0-1` and Git tag `local/v0.34.0-1`. Run it on an x86_64 machine with
+`vllm_embedding_v0.34.0-1` and Git tag `local/v0.34.0-1`. Run it on an x86_64 machine with
 Docker.
 
 1. Create a token with the narrowest access that can push:
@@ -196,14 +196,16 @@ Docker.
     | --- | --- |
     | Container registry | Enter keeps `ghcr.io`; or, for example, `docker.io` |
     | Image repository | Enter keeps `oribdata/vllm-cpu-proxy`; lowercase |
+    | Image tag name | Enter keeps `vllm_embedding`; `-` tags with the version only |
     | Version | For example `v0.34.0-1` |
     | Username | Your registry user name |
     | Access token | Paste it; nothing is shown |
     | Build and push? | `y` to continue; anything else cancels |
 
 4. To run without a terminal, for example in CI, provide every value as a
-   variable. No questions are asked. `REGISTRY` and `REPOSITORY` default to
-   the values above.
+   variable. No questions are asked. `REGISTRY`, `REPOSITORY` and `TAG_PREFIX`
+   (the image tag name; set it empty for the version only) default to the
+   values above.
 
     ```bash
     export REGISTRY_USER=<registry-username>
@@ -215,6 +217,9 @@ Docker.
     On a terminal, values for the version and credentials that are already set
     are not asked again. Never put the token in a tracked file or on the `make`
     command line.
+
+    The image tag is `<tag name>_<version>`. The Git tag records only the
+    version, so each release needs a new version even with another tag name.
 
 5. Set `VLLM_IMAGE` in Dokploy to the value printed, and redeploy. To roll back,
    set it to the previous version.

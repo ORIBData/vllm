@@ -5,8 +5,10 @@
 REGISTRY   ?= ghcr.io
 REPOSITORY ?= oribdata/vllm-cpu-proxy
 IMAGE      ?= $(REGISTRY)/$(REPOSITORY)
+# Released image tags are $(TAG_PREFIX)_$(VERSION); leave empty for $(VERSION).
+TAG_PREFIX ?= vllm_embedding
 # Credentials are read from the environment only; never write them here.
-export REGISTRY REPOSITORY IMAGE VERSION
+export REGISTRY REPOSITORY IMAGE TAG_PREFIX VERSION
 
 TAG     ?= $(shell git describe --always --dirty --abbrev=10 --exclude '*')
 PLATFORM ?= linux/amd64
