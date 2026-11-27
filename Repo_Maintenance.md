@@ -371,6 +371,11 @@ The model and revision are pinned in `docker/Dockerfile.cpu` and
 | --- | --- | --- |
 | `EMBEDDING_PREFIX` | `clustering:` | Task prefix added to every input |
 | `EMBEDDING_MAX_TOKENS` | `2048` | Longer prompts get exact matching only |
+| `PROXY_THREADS` | `2` | CPU threads for the proxy; use `1` on a small server |
+| `UPSTREAM_TIMEOUT_S` | `600` | Seconds to wait for a model reply |
+
+Set these in the Dokploy environment and redeploy. `EMBEDDING_PREFIX` is not
+forwarded by the Compose file, so changing it also needs a Compose edit.
 
 Peak memory for one input on macOS was about 0.9 GiB at 512 tokens, 1.0 GiB at
 2048 and 1.3 GiB at 8192, which took about 5 seconds.
