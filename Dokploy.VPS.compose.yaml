@@ -5,6 +5,11 @@ services:
   vllm-staging:
     image: ${VLLM_IMAGE:?set VLLM_IMAGE}
     restart: unless-stopped
+    # Passed to `vllm serve`. The final kernel warm-up can exhaust memory on a
+    # slow CPU; without it, kernels compile when a request first needs them.
+    command:
+      - "--kernel-config"
+      - '{"enable_jit_warmup": ${ENABLE_JIT_WARMUP:-true}}'
     environment:
       API_KEY: ${API_KEY:?set API_KEY}
       MODEL_NAME: ${MODEL_NAME:?set MODEL_NAME}
@@ -22,6 +27,9 @@ services:
     volumes:
       - vllm-cache:/root/.cache/huggingface
       - proxy-data:/app/data
+      # Compiled kernels and graphs, kept so redeploys do not repeat the work
+      - triton-cache:/root/.triton
+      - compile-cache:/root/.cache/vllm
     expose:
       - "8080"
     mem_limit: 13g
@@ -48,6 +56,8 @@ services:
 volumes:
   vllm-cache:
   proxy-data:
+  triton-cache:
+  compile-cache:
 
 networks:
   dokploy-network:

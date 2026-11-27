@@ -260,14 +260,46 @@ core, so with two threads per core and three or fewer physical cores, use `1`.
 Check with `lscpu | grep -oE 'avx2|avx512f|avx512_bf16' | sort -u`. With `avx2`
 only, such as AMD EPYC 7002 (Zen 2), `bfloat16` cannot use the optimised
 `oneDNN` multiplication. The log shows `Failed to create oneDNN linear,
-fallback to torch linear`, and warm-up and replies are slow.
+fallback to torch linear`, and warm-up and replies are slow. This is expected.
 
-- To keep a `bfloat16` model, allow more start-up time with
-  `VLLM_ENGINE_READY_TIMEOUT_S`. When it expires, the container restarts and
-  loading begins again.
-- Or try `DTYPE=float32` with a smaller model. It uses twice the memory per
-  parameter: `Qwen/Qwen2.5-Coder-1.5B-Instruct` needs about as much as the 3B
-  model in `bfloat16`. The 3B model in `float32` does not fit in 16 GB.
+Settings for a 6 vCPU, 16 GB EPYC 7642 server, set in the Dokploy environment:
+
+| Setting | Value |
+| --- | --- |
+| `MODEL_NAME` | `Qwen/Qwen2.5-Coder-1.5B-Instruct` (Apache 2.0) |
+| `DTYPE` | `bfloat16` |
+| `VLLM_CPU_KVCACHE_SPACE` | `1` (37,376 tokens) |
+| `VLLM_CPU_NUM_OF_RESERVED_CPU` | `1` |
+| `VLLM_ENGINE_READY_TIMEOUT_S` | `3600` |
+| `ENABLE_JIT_WARMUP` | `false` |
+| `UPSTREAM_TIMEOUT_S` | `1800` |
+
+Observed on that server on 2026-11-27:
+
+- The main warm-up took about 4.5 minutes.
+- The final kernel warm-up then compiled for over 12 minutes, and the container
+  reached 12.9 of its 13 GiB. `ENABLE_JIT_WARMUP=false` skips this step.
+- A reply of 32 tokens to a 41-token prompt took 7.9 seconds through the domain.
+- `DTYPE=float32` with the 1.5B model crashed during warm-up after the container
+  reached its memory limit. The error was not captured.
+- The 3B model in `bfloat16` had not finished its main warm-up more than three
+  minutes in. Whether it finishes was not established.
+
+With the final warm-up off, early requests wait for kernels to compile. A request
+using a new feature, such as `logprobs` or penalties, can be slow the first time.
+
+### Compile caches
+
+The `triton-cache` and `compile-cache` volumes keep compiled code across
+redeploys. Confirm that they fill:
+
+```bash
+cid=$(docker ps -q --filter label=com.docker.compose.service=vllm-staging)
+docker exec "$cid" du -sh /root/.triton /root/.cache/vllm
+```
+
+They hold nothing that cannot be rebuilt. If start-up fails after changing the
+image, delete both volumes and redeploy. Do not delete `proxy-data`.
 
 ### What is in the image
 
