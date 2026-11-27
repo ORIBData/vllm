@@ -216,6 +216,19 @@ earlier stored login for that registry.
 
 ## Staging deployment
 
+### Minimum server requirements
+
+| Resource | Minimum |
+|---|---|
+| CPU | 8 vCPU, x86_64 with AVX2 or newer |
+| RAM | 16 GB |
+| Storage | SSD or NVMe |
+
+A smaller server is a temporary exception, not a new minimum. Expect slower
+responses, and set `VLLM_CPU_NUM_OF_RESERVED_CPU` in the Dokploy environment to
+suit the core layout shown by `lscpu`. vLLM computes on one thread per physical
+core, so with two threads per core and three or fewer physical cores, use `1`.
+
 ### What is in the image
 
 `make release` publishes one image, run as one container:
