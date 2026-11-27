@@ -36,8 +36,8 @@ Updates flow one way from the original project:
 
 ## Set up a new clone
 
-Remote push blocks and `rerere` are local settings, so repeat this on every
-clone.
+The push block, `rerere` and the GitHub CLI default are local settings, so
+repeat this on every clone.
 
 ```bash
 git clone git@github.com:ORIBData/vllm.git
@@ -45,6 +45,7 @@ cd vllm
 git remote add upstream git@github.com:vllm-project/vllm.git
 git remote set-url --push upstream DISABLED
 git config rerere.enabled true    # remembers conflict resolutions
+git config remote.origin.gh-resolved base    # gh targets the fork
 git fetch upstream --tags
 git switch lionel.dev
 ```
