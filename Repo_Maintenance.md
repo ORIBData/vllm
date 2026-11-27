@@ -214,6 +214,126 @@ Docker.
 The script logs out of the registry when it finishes, which also removes any
 earlier stored login for that registry.
 
+## Staging deployment
+
+### What is in the image
+
+`make release` publishes one image, run as one container:
+
+| Component | Detail |
+|---|---|
+| vLLM | Listens on `127.0.0.1:8000`, inside the container only |
+| Proxy | Port `8080`: authentication, cache, audit log |
+| Embedding model | `nomic-ai/nomic-embed-text-v1.5` (Apache 2.0), built into the image |
+| Response cache | ChromaDB in the `proxy-data` volume |
+| Audit log | Append-only, hash-chained SQLite in the `proxy-data` volume |
+
+The language model is not in the image. It downloads into the `vllm-cache`
+volume on first start. There is no separate proxy service, and Dokploy provides
+Traefik.
+
+A request is authenticated, then checked for an exact cache match (and a semantic
+match if enabled), forwarded to vLLM on a miss, and recorded in the audit log.
+Streamed requests are recorded but not cached. Semantic matching is off by
+default because prompts with opposite meanings can score above `0.95`. With
+this embedding model, SQL requests differing only in "after" or "before"
+scored `0.998`, higher than some true paraphrases, so no threshold separates
+them.
+
+### Memory on 8 vCPU / 16 GB
+
+| Use | Approximate size | Basis |
+|---|---|---|
+| Qwen2.5-Coder-3B weights (`bfloat16`) | 5.7 GiB | 3.09 billion parameters |
+| KV cache | 2 GiB | `VLLM_CPU_KVCACHE_SPACE` |
+| Embedder and ChromaDB | 1.0 GiB | Measured on macOS, 200 requests up to 2048 tokens |
+| vLLM processes and loading overhead | Unknown | Measure on the VPS |
+
+The container limit (`mem_limit: 13g`) covers all of these together. Keep
+`MAX_MODEL_LEN=2048`. `--gpu-memory-utilization` is not the CPU memory control;
+use `VLLM_CPU_KVCACHE_SPACE`. The cache grows with use.
+
+Add swap on the VPS as a safety margin. Check `swapon --show` first. Regular
+swapping makes inference very slow, so treat it as a sign to reduce memory use.
+
+```bash
+sudo fallocate -l 8G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab    # survives reboot
+```
+
+### Validate a deployment
+
+Before releasing, `make config` checks the Compose file. `make release` runs
+`make smoke`, which checks that vLLM starts its CLI, the proxy imports and the
+embedding model loads offline. It does not serve a request.
+
+On the VPS, after the first deployment:
+
+```bash
+lscpu | grep -oE 'avx2|avx512f' | sort -u    # at least avx2
+free -h
+cid=$(docker ps -q --filter label=com.docker.compose.service=vllm-staging)
+docker inspect --format '{{.State.Health.Status}}' "$cid"    # healthy
+```
+
+From your machine:
+
+```bash
+export DOMAIN=<your-domain>
+read -rs API_KEY && export API_KEY
+
+# 1. No key: not routed (expect 404)
+curl -s -o /dev/null -w '%{http_code}\n' "https://$DOMAIN/v1/models"
+
+# 2. With key (expect the model list)
+curl -s -H "Authorization: Bearer $API_KEY" "https://$DOMAIN/v1/models"
+
+# 3. Run twice: X-Cache is "miss", then "exact"
+curl -si "https://$DOMAIN/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"Qwen/Qwen2.5-Coder-3B-Instruct","temperature":0,
+       "messages":[{"role":"user","content":"Reply with only the word OK."}]}'
+
+# 4. Both calls appear in the audit log
+curl -s -H "Authorization: Bearer $API_KEY" \
+  "https://$DOMAIN/v1/audit-records?limit=2"
+```
+
+The second call shows `miss` again if the first reply did not finish with
+`finish_reason` of `stop`.
+
+On the VPS, verify the audit chain and save the printed hash somewhere else:
+
+```bash
+docker exec "$cid" sh -c \
+  'cd /opt/proxy && LD_PRELOAD= /opt/proxy-venv/bin/python main.py verify-audit'
+```
+
+Then restart the container and repeat checks 3 and 4 to confirm that data
+persists. Under realistic load, watch `docker stats`, `free -h` and
+`dmesg | grep -i 'out of memory'`. Aim to keep the container below about 12 GiB.
+
+### Embedding model settings
+
+The model and revision are pinned in `docker/Dockerfile.cpu` and
+`proxy/main.py`. It loads with the support built into `transformers`, so
+`trust_remote_code` stays off.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `EMBEDDING_PREFIX` | `clustering: ` | Task prefix added to every input |
+| `EMBEDDING_MAX_TOKENS` | `2048` | Longer prompts get exact matching only |
+
+Peak memory for one input on macOS was about 0.9 GiB at 512 tokens, 1.0 GiB at
+2048 and 1.3 GiB at 8192, which took about 5 seconds.
+
+To change the model, update the name and revision in both files, check the new
+model's prefix and library requirements, measure similarity and memory, and
+rebuild. The cache starts empty for a new model; the audit log is unaffected.
+
 ## Upgrade to a new release
 
 This moves `lionel.dev` to a newer release base. Release tags come from

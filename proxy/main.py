@@ -29,7 +29,14 @@ load_dotenv()
 
 VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://127.0.0.1:8000")
 API_KEY = os.getenv("API_KEY", "")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "nomic-ai/nomic-embed-text-v1.5")
+EMBEDDING_REVISION = os.getenv(
+    "EMBEDDING_REVISION", "e9b6763023c676ca8431644204f50c2b100d9aab"
+)
+# Nomic models expect a task prefix; this one suits text-to-text similarity.
+EMBEDDING_PREFIX = os.getenv("EMBEDDING_PREFIX", "clustering: ")
+# Bounds memory and latency; the model itself accepts 8192.
+EMBEDDING_MAX_TOKENS = int(os.getenv("EMBEDDING_MAX_TOKENS", "2048"))
 SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.95"))
 SEMANTIC_CACHE = os.getenv("SEMANTIC_CACHE_ENABLED", "false").lower() == "true"
 DATA_DIR = os.getenv("PROXY_DATA_DIR", "/app/data")
@@ -147,12 +154,21 @@ class ResponseCache:
         from chromadb.config import Settings
         from sentence_transformers import SentenceTransformer
 
-        self.embedder = SentenceTransformer(EMBEDDING_MODEL, device="cpu")
+        self.embedder = SentenceTransformer(
+            EMBEDDING_MODEL, revision=EMBEDDING_REVISION, device="cpu"
+        )
+        self.embedder.max_seq_length = min(
+            EMBEDDING_MAX_TOKENS, self.embedder.max_seq_length
+        )
         client = chromadb.PersistentClient(
             path=path, settings=Settings(anonymized_telemetry=False)
         )
+        # Vectors from different models cannot share a collection.
+        version = digest(
+            canonical([EMBEDDING_MODEL, EMBEDDING_REVISION, EMBEDDING_PREFIX])
+        )
         self.collection = client.get_or_create_collection(
-            name="responses", metadata={"hnsw:space": "cosine"}
+            name=f"responses-{version[:12]}", metadata={"hnsw:space": "cosine"}
         )
         self.lock = threading.Lock()
 
@@ -163,14 +179,17 @@ class ResponseCache:
             return None
         # Longer text is truncated by the embedder, so distinct prompts that
         # share a prefix would look identical.
-        if len(self.embedder.tokenizer.encode(text)) > self.embedder.max_seq_length:
+        tokens = self.embedder.tokenizer.encode(EMBEDDING_PREFIX + text)
+        if len(tokens) > self.embedder.max_seq_length:
             return None
         rest = {**last, "content": None}
         scope = {**body, "messages": [*body["messages"][:-1], rest]}
         return digest(canonical(scope)), text
 
     def _embed(self, text: str) -> list[float]:
-        return self.embedder.encode(text, normalize_embeddings=True).tolist()
+        return self.embedder.encode(
+            EMBEDDING_PREFIX + text, normalize_embeddings=True
+        ).tolist()
 
     def get(self, body: dict) -> tuple[str, str] | None:
         with self.lock:

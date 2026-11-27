@@ -27,6 +27,8 @@ procedures are in [Repo_Maintenance.md](Repo_Maintenance.md).
   - New: `proxy/`, `Makefile`, `Dokploy.VPS.compose.yaml`, `.env.example`; `make release` (`proxy/release.sh`)
   - Modified upstream file: `docker/Dockerfile.cpu` (stage `vllm-proxy`
     appended, now the default build target)
+  - Embedding model: `nomic-ai/nomic-embed-text-v1.5`, replacing
+    `bge-small-en-v1.5`; `sentence-transformers` 5.7.0, `transformers` 5.24.1
 - Upgrade note: because an upstream file is modified, do not use the "Only files
   you added" conflict shortcut. Keep the appended stage when resolving.
 - Tests run: proxy behaviour against a stand-in model server on macOS; Compose

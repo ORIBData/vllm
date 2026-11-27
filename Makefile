@@ -24,7 +24,7 @@ help:
 	@echo "make release VERSION=v0.34.0-1   build, check, push and tag a version"
 	@echo "             (needs REGISTRY_USER and REGISTRY_TOKEN exported)"
 	@echo "make build   build $(IMAGE):$(TAG) for $(PLATFORM)"
-	@echo "make smoke   check that vLLM and the proxy import in the built image"
+	@echo "make smoke   check vLLM, the proxy and the embedding model in the image"
 	@echo "make push    push the image (needs a clean tree and docker login)"
 	@echo "make config  validate the Compose file using .env.example"
 
@@ -37,7 +37,7 @@ build:
 
 smoke:
 	docker run --rm --platform $(PLATFORM) --entrypoint bash $(IMAGE):$(TAG) -ec \
-		'vllm --version; cd /opt/proxy; LD_PRELOAD= /opt/proxy-venv/bin/python -c "import main, chromadb, sentence_transformers"'
+		'vllm --version; cd /opt/proxy; LD_PRELOAD= HF_HOME=/opt/proxy-models HF_HUB_OFFLINE=1 /opt/proxy-venv/bin/python -c "import main, chromadb, sentence_transformers as s; s.SentenceTransformer(main.EMBEDDING_MODEL, revision=main.EMBEDDING_REVISION)"'
 
 check-clean:
 	@test -z "$$(git status --porcelain)" || { echo "Commit your changes before pushing an image."; exit 1; }
