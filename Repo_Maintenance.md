@@ -6,7 +6,7 @@ project; changes are pushed only to the fork.
 ## Repositories
 
 | Remote | Repository | Pull | Push |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `origin` | `ORIBData/vllm` (public fork) | Yes | Yes |
 | `upstream` | `vllm-project/vllm` (original project) | Yes | **Never** |
 
@@ -22,7 +22,7 @@ Every change to `lionel.dev` from upstream is recorded in
 ## Branches
 
 | Branch | Purpose | Updated by |
-|---|---|---|
+| --- | --- | --- |
 | `main` (default) | Untouched copy of upstream `main`; source of individual updates | Fast-forward only |
 | `lionel.dev` | Local build: a release base (initially `v0.34.0`) plus customizations | Own commits, cherry-picks from `main`, release merges |
 | Other local branches | Work in progress, created from `lionel.dev` | Own commits, merges from `lionel.dev`, cherry-picks from `main` |
@@ -178,7 +178,7 @@ Docker.
 1. Create a token with the narrowest access that can push:
 
     | Registry | Token | Push access | Pull access for Dokploy |
-    |---|---|---|---|
+    | --- | --- | --- | --- |
     | GitHub (`ghcr.io`) | Personal access token (classic) | `write:packages` | `read:packages` |
     | Docker Hub (`docker.io`) | Access token | Read & Write | Read-only |
 
@@ -193,7 +193,7 @@ Docker.
     ```
 
     | Prompt | Answer |
-    |---|---|
+    | --- | --- |
     | Container registry | Enter keeps `ghcr.io`; or, for example, `docker.io` |
     | Image repository | Enter keeps `oribdata/vllm-cpu-proxy`; lowercase |
     | Version | For example `v0.34.0-1` |
@@ -222,12 +222,25 @@ Docker.
 The script logs out of the registry when it finishes, which also removes any
 earlier stored login for that registry.
 
+### Build machine
+
+- Allow ample memory. With Docker limited to 7.7 GiB, 4 compile jobs ran out of
+  memory (`ResourceExhausted`) and 2 jobs succeeded. The default is 8; lower it
+  with `make release MAX_JOBS=4` or less.
+- x86_64 and ARM64 builds share one dependency cache. After building both on one
+  machine, `fatal: reference is not a tree` for `oneDNN` means the cached copy
+  is stale. `docker builder prune --filter type=exec.cachemount` clears it,
+  along with all other build cache mounts on that machine.
+- On Apple Silicon the x86_64 image builds, but vLLM hangs at startup under
+  emulation (the official vLLM image does too). Test serving on x86_64
+  hardware.
+
 ## Staging deployment
 
 ### Minimum server requirements
 
 | Resource | Minimum |
-|---|---|
+| --- | --- |
 | CPU | 8 vCPU, x86_64 with AVX2 or newer |
 | RAM | 16 GB |
 | Storage | SSD or NVMe |
@@ -242,7 +255,7 @@ core, so with two threads per core and three or fewer physical cores, use `1`.
 `make release` publishes one image, run as one container:
 
 | Component | Detail |
-|---|---|
+| --- | --- |
 | vLLM | Listens on `127.0.0.1:8000`, inside the container only |
 | Proxy | Port `8080`: authentication, cache, audit log |
 | Embedding model | `nomic-ai/nomic-embed-text-v1.5` (Apache 2.0), built into the image |
@@ -264,11 +277,17 @@ them.
 ### Memory on 8 vCPU / 16 GB
 
 | Use | Approximate size | Basis |
-|---|---|---|
+| --- | --- | --- |
 | Qwen2.5-Coder-3B weights (`bfloat16`) | 5.7 GiB | 3.09 billion parameters |
 | KV cache | 2 GiB | `VLLM_CPU_KVCACHE_SPACE` |
 | Embedder and ChromaDB | 1.0 GiB | Measured on macOS, 200 requests up to 2048 tokens |
-| vLLM processes and loading overhead | Unknown | Measure on the VPS |
+| vLLM processes and other overhead | About 1.5 to 2.5 GiB | Measured on ARM64 with a 0.5B model |
+
+That measurement used 4.3 GiB of process memory in total, including model
+weights, a 1 GiB KV cache setting and the proxy. It projects to about 10 to
+11 GiB for the 3B model, but the 3B model and x86_64 are untested. Watch
+`docker stats` on the first deployment and lower `VLLM_CPU_KVCACHE_SPACE` to `1`
+if it stays above 12 GiB.
 
 The container limit (`mem_limit: 13g`) covers all of these together. Keep
 `MAX_MODEL_LEN=2048`. `--gpu-memory-utilization` is not the CPU memory control;
@@ -344,8 +363,8 @@ The model and revision are pinned in `docker/Dockerfile.cpu` and
 `trust_remote_code` stays off.
 
 | Setting | Default | Notes |
-|---|---|---|
-| `EMBEDDING_PREFIX` | `clustering: ` | Task prefix added to every input |
+| --- | --- | --- |
+| `EMBEDDING_PREFIX` | `clustering:` | Task prefix added to every input |
 | `EMBEDDING_MAX_TOKENS` | `2048` | Longer prompts get exact matching only |
 
 Peak memory for one input on macOS was about 0.9 GiB at 512 tokens, 1.0 GiB at
@@ -400,6 +419,33 @@ releases, not `rc` tags.
 7. Add a [change log](Local_Changelog.md) entry, noting which earlier
    cherry-picks the release now includes, then commit and push it.
 
+## Dependency security patches
+
+`lionel.dev` carries dependency upgrades in upstream files (see the change log).
+GitHub's Dependabot alerts describe `main` only, so they do not drop when
+`lionel.dev` is patched, and they do not cover `proxy/requirements.txt`.
+
+Audit the proxy before a release:
+
+```bash
+uv pip compile proxy/requirements.txt --python-version 3.12 \
+  --python-platform x86_64-unknown-linux-gnu --no-header --no-annotate \
+  -o /tmp/proxy.lock
+uvx pip-audit -r /tmp/proxy.lock --no-deps --disable-pip
+```
+
+When an upgrade or cherry-pick conflicts in these files:
+
+| File | Resolution |
+| --- | --- |
+| `requirements/test/*.txt`, `requirements/docs.txt` | Take the new release's file, then recompile |
+| `rust/Cargo.lock` | Take the new release's file, then `cargo update -p <crate>` for crates still affected |
+| Other requirement files, `pyproject.toml`, `tools/kv_connector_lock.py` | Keep the higher fixed version; drop the local change once upstream has it |
+
+To recompile, run `pre-commit run pip-compile --all-files` and the other
+`pip-compile-*` hooks. They keep existing pins, so to move one package, run the
+command at the top of its lock file with `--upgrade-package <name>`.
+
 ## Resolve merge conflicts
 
 To give up at any point before the merge is committed, run `git merge --abort`.
@@ -413,6 +459,8 @@ git diff --name-status v0.34.0 HEAD    # use the previous tag
 ### Only files you added
 
 Use this only if every line starts with `A` and every listed file is your own.
+It does not apply while `lionel.dev` carries changes to upstream files, such as
+the CPU image stage and dependency patches.
 It replaces the merge result with the new release, then restores your files. It
 drops anything from the old release that is not in the new one.
 
