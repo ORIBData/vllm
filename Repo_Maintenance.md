@@ -99,14 +99,9 @@ substitute the real tag. Use final releases, not `rc` tags.
     git merge v0.35.0
     ```
 
-4. If there are conflicts, resolve each file, then:
-
-    ```bash
-    git add <resolved-files>
-    git merge --continue
-    ```
-
-    To give up and return to the pre-merge state, run `git merge --abort`.
+4. If there are conflicts, resolve them as described in
+   [Resolve merge conflicts](#resolve-merge-conflicts). Expect conflicts even
+   without custom code, because releases carry their own cherry-picked fixes.
 
 5. Build and test (see [Build and test](#build-and-test)).
 
@@ -120,6 +115,47 @@ substitute the real tag. Use final releases, not `rc` tags.
     ```
 
 7. Add a line to the [upgrade log](#upgrade-log).
+
+## Resolve merge conflicts
+
+To give up at any point before the merge is committed, run `git merge --abort`.
+
+First, see what differs from the release you are upgrading **from**:
+
+```bash
+git diff --name-status v0.34.0 HEAD    # use the previous tag
+```
+
+### Only files you added
+
+Use this only if every line starts with `A` and every listed file is your own.
+It replaces the merge result with the new release, then restores your files. It
+drops anything from the old release that is not in the new one.
+
+```bash
+git read-tree -u --reset v0.35.0    # the new tag
+git restore --source=HEAD --staged --worktree -- Repo_Maintenance.md
+# list every file you added on the line above
+git diff --name-status v0.35.0      # must show only your files
+git merge --continue
+```
+
+### Upstream files you changed or cherry-picked into
+
+Do not use the commands above. Resolve each file by hand, keeping both your
+change and the upstream change, then `git add` it (or `git rm` it if the
+deletion is correct). Before continuing:
+
+```bash
+git diff --name-only --diff-filter=U           # must print nothing
+git grep -nE '^(<<<<<<<|>>>>>>>) '             # must print nothing
+git merge --continue
+```
+
+Never run `git add .` or `git add` on all conflicted files without resolving
+them. Git then commits the conflict markers without complaint. A bulk
+`git checkout --theirs` is also unsafe: if one file was deleted on one side, the
+whole command fails and resolves nothing.
 
 ## Apply one urgent fix
 
