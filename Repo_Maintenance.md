@@ -305,9 +305,14 @@ calls reliably.
 
 Keep requests small on a CPU server:
 
+- Open WebUI sends definitions of its built-in tools with each chat, which can
+  exceed 2048 tokens on a one-line question. Edit the model under **Admin Panel →
+  Settings → Models**, clear the **Builtin Tools** capability and save (checked
+  with Open WebUI 0.13.5).
 - Tool definitions, chat history and the reply share `MAX_MODEL_LEN` (2048
-  tokens). Longer requests are rejected, so turn off tools you do not need and
-  start new chats often.
+  tokens by default). Longer requests are rejected, so start new chats often or
+  raise it, for example to 4096. Longer prompts take longer to process, and all
+  concurrent requests share the KV cache (`VLLM_CPU_KVCACHE_SPACE`).
 - Open WebUI makes extra model calls for titles, tags, follow-up suggestions and
   autocomplete. Turn them off under **Admin Panel → Settings → Interface**.
 
